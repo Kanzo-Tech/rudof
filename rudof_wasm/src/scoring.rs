@@ -641,18 +641,14 @@ mod tests {
         assert_eq!(found, vec![pair("DatePickerEditor", 10.0)]);
     }
 
-    /// A shape that states its type only through `sh:or` takes the editor of its
-    /// first branch. This is not the specification's, which scores the shape node
-    /// alone and returns nothing here: the source says `branch`, and `editors`, which
-    /// holds only what the score function returned, is empty.
+    /// A shape that states its type only through `sh:or` gets no editor: the score
+    /// function looks at the shape node alone and returns nothing, and SHACL UI
+    /// defines nothing for a disjunction. Each branch is still scored on its own.
     #[wasm_bindgen_test]
-    fn a_disjunction_takes_the_editor_of_its_first_branch() {
+    fn a_disjunction_gets_no_editor_of_its_own() {
         let p = &properties(&["sh:or ( [ sh:datatype xsd:date ] [ sh:datatype xsd:dateTime ] )"])[0];
-        assert_eq!(
-            p.presentation.editor.as_deref(),
-            Some("http://www.w3.org/ns/shacl-ui/DatePickerEditor")
-        );
-        assert_eq!(p.presentation.editor_source, Some(EditorSource::Branch));
+        assert_eq!(p.presentation.editor, None);
+        assert_eq!(p.presentation.editor_source, None);
         assert!(p.presentation.editors.is_empty());
         let branches = p.logical.or.as_ref().expect("the branches are projected");
         assert_eq!(
@@ -662,14 +658,13 @@ mod tests {
         assert_eq!(branches[1].presentation.editor_source, Some(EditorSource::Scored));
     }
 
-    /// Nothing scores and there is no branch: our own rule, a nested form for
-    /// `sh:node` and a text field otherwise, and it says so.
+    /// Nothing scores: no editor and no source. SHACL UI "deliberately does not
+    /// define a fallback widget"; the case is the application's to handle.
     #[wasm_bindgen_test]
-    fn nothing_scored_falls_back_to_a_text_field_or_a_nested_form() {
-        let ps = properties(&["sh:minCount 1", "sh:node :Other"]);
-        for (p, editor) in ps.iter().zip(["TextFieldEditor", "DetailsEditor"]) {
-            assert_eq!(p.presentation.editor.as_deref().map(short).as_deref(), Some(editor));
-            assert_eq!(p.presentation.editor_source, Some(EditorSource::Fallback));
+    fn nothing_scored_gives_no_editor() {
+        for p in properties(&["sh:minCount 1", "sh:node :Other"]) {
+            assert_eq!(p.presentation.editor, None);
+            assert_eq!(p.presentation.editor_source, None);
             assert!(p.presentation.editors.is_empty());
         }
     }
@@ -785,60 +780,66 @@ mod tests {
     }
 
     /// Every case where the editor of a property changed when the twelve
-    /// hand-written first-match rules gave way to the score function and our own
-    /// fallback. `old` is what those rules returned, recorded by running them on the
-    /// same shapes (the commit before the score function, d14a85216). Rows with
-    /// `old == new` are the ones that did not change.
+    /// hand-written first-match rules gave way to the score function alone. `old`
+    /// is what those rules returned, recorded by running them on the
+    /// same shapes (the commit before the score function, d14a85216). `new` is
+    /// `None` where nothing scores. Rows with `old == new` are the ones that did not
+    /// change.
     #[wasm_bindgen_test]
     fn editor_selection_old_rules_against_the_score_function() {
-        use EditorSource::{Branch, Declared, Fallback, Scored};
+        use EditorSource::{Declared, Scored};
         // (shape body, old editor, new editor, score of the score function, source)
         #[rustfmt::skip]
-        let rows: &[(&str, &str, &str, Option<f64>, EditorSource)] = &[
-            ("sh:datatype xsd:string", "TextFieldEditor", "TextFieldEditor", Some(10.0), Scored),
-            ("sh:datatype xsd:boolean", "BooleanEditor", "BooleanEditor", Some(10.0), Scored),
-            ("sh:datatype xsd:date", "DatePickerEditor", "DatePickerEditor", Some(10.0), Scored),
-            ("sh:datatype xsd:dateTime", "DateTimePickerEditor", "DateTimePickerEditor", Some(10.0), Scored),
-            ("sh:datatype xsd:integer", "NumberFieldEditor", "NumberFieldEditor", Some(10.0), Scored),
-            ("sh:datatype xsd:int", "NumberFieldEditor", "NumberFieldEditor", Some(10.0), Scored),
-            ("sh:datatype xsd:positiveInteger", "NumberFieldEditor", "TextFieldEditor", None, Fallback),
-            ("sh:datatype xsd:nonPositiveInteger", "NumberFieldEditor", "TextFieldEditor", None, Fallback),
-            ("sh:datatype rdf:langString", "TextFieldWithLangEditor", "TextFieldWithLangEditor", Some(10.0), Scored),
-            ("sh:datatype rdf:HTML", "RichTextEditor", "RichTextEditor", Some(10.0), Scored),
-            ("sh:datatype xsd:anyURI", "IRIEditor", "TextFieldEditor", None, Fallback),
-            ("sh:datatype xsd:gYear", "TextFieldEditor", "TextFieldEditor", None, Fallback),
-            ("sh:datatype :MyType", "TextFieldEditor", "TextFieldEditor", Some(0.0), Scored),
-            ("sh:in ( 1 2 )", "EnumSelectEditor", "EnumSelectEditor", Some(30.0), Scored),
-            ("sh:class :C", "AutoCompleteEditor", "InstancesSelectEditor", Some(0.0), Scored),
-            ("sh:class :C ; sh:nodeKind sh:IRI", "AutoCompleteEditor", "AutoCompleteEditor", Some(10.0), Scored),
-            ("sh:nodeKind sh:IRI", "IRIEditor", "IRIEditor", Some(20.0), Scored),
-            ("sh:nodeKind sh:Literal", "TextFieldEditor", "TextFieldEditor", Some(0.0), Scored),
-            ("sh:nodeKind sh:BlankNode", "TextFieldEditor", "TextFieldEditor", None, Fallback),
-            ("sh:node :Other", "DetailsEditor", "DetailsEditor", None, Fallback),
-            ("sh:datatype xsd:string ; sh:singleLine false", "TextFieldEditor", "TextAreaEditor", Some(30.0), Scored),
-            ("sh:or ( [ sh:datatype xsd:date ] [ sh:datatype xsd:dateTime ] )", "DatePickerEditor", "DatePickerEditor", None, Branch),
-            ("sh:datatype xsd:string ; shui:editor shui:TextAreaEditor", "TextAreaEditor", "TextAreaEditor", Some(40.0), Declared),
-            ("sh:minCount 1", "TextFieldEditor", "TextFieldEditor", None, Fallback),
+        let rows: &[(&str, &str, Option<&str>, Option<f64>, Option<EditorSource>)] = &[
+            ("sh:datatype xsd:string", "TextFieldEditor", Some("TextFieldEditor"), Some(10.0), Some(Scored)),
+            ("sh:datatype xsd:boolean", "BooleanEditor", Some("BooleanEditor"), Some(10.0), Some(Scored)),
+            ("sh:datatype xsd:date", "DatePickerEditor", Some("DatePickerEditor"), Some(10.0), Some(Scored)),
+            ("sh:datatype xsd:dateTime", "DateTimePickerEditor", Some("DateTimePickerEditor"), Some(10.0), Some(Scored)),
+            ("sh:datatype xsd:integer", "NumberFieldEditor", Some("NumberFieldEditor"), Some(10.0), Some(Scored)),
+            ("sh:datatype xsd:int", "NumberFieldEditor", Some("NumberFieldEditor"), Some(10.0), Some(Scored)),
+            ("sh:datatype xsd:positiveInteger", "NumberFieldEditor", None, None, None),
+            ("sh:datatype xsd:nonPositiveInteger", "NumberFieldEditor", None, None, None),
+            ("sh:datatype rdf:langString", "TextFieldWithLangEditor", Some("TextFieldWithLangEditor"), Some(10.0), Some(Scored)),
+            ("sh:datatype rdf:HTML", "RichTextEditor", Some("RichTextEditor"), Some(10.0), Some(Scored)),
+            ("sh:datatype xsd:anyURI", "IRIEditor", None, None, None),
+            ("sh:datatype xsd:gYear", "TextFieldEditor", None, None, None),
+            ("sh:datatype :MyType", "TextFieldEditor", Some("TextFieldEditor"), Some(0.0), Some(Scored)),
+            ("sh:in ( 1 2 )", "EnumSelectEditor", Some("EnumSelectEditor"), Some(30.0), Some(Scored)),
+            ("sh:class :C", "AutoCompleteEditor", Some("InstancesSelectEditor"), Some(0.0), Some(Scored)),
+            ("sh:class :C ; sh:nodeKind sh:IRI", "AutoCompleteEditor", Some("AutoCompleteEditor"), Some(10.0), Some(Scored)),
+            ("sh:nodeKind sh:IRI", "IRIEditor", Some("IRIEditor"), Some(20.0), Some(Scored)),
+            ("sh:nodeKind sh:Literal", "TextFieldEditor", Some("TextFieldEditor"), Some(0.0), Some(Scored)),
+            ("sh:nodeKind sh:BlankNode", "TextFieldEditor", None, None, None),
+            ("sh:node :Other", "DetailsEditor", None, None, None),
+            ("sh:datatype xsd:string ; sh:singleLine false", "TextFieldEditor", Some("TextAreaEditor"), Some(30.0), Some(Scored)),
+            ("sh:or ( [ sh:datatype xsd:date ] [ sh:datatype xsd:dateTime ] )", "DatePickerEditor", None, None, None),
+            ("sh:datatype xsd:string ; shui:editor shui:TextAreaEditor", "TextAreaEditor", Some("TextAreaEditor"), Some(40.0), Some(Declared)),
+            ("sh:minCount 1", "TextFieldEditor", None, None, None),
         ];
         let bodies: Vec<&str> = rows.iter().map(|r| r.0).collect();
         let mut changed = Vec::new();
         for ((body, old, new, score, source), p) in rows.iter().zip(properties(&bodies)) {
             let got = p.presentation.editor.as_deref().map(short);
-            assert_eq!(got.as_deref(), Some(*new), "{body}");
-            assert_eq!(p.presentation.editor_source, Some(*source), "{body}");
+            assert_eq!(got.as_deref(), *new, "{body}");
+            assert_eq!(p.presentation.editor_source, *source, "{body}");
             assert_eq!(p.presentation.editors.first().map(|e| e.score), *score, "{body}");
-            if old != new {
-                changed.push(format!("{body}: {old} -> {new}"));
+            if Some(*old) != *new {
+                changed.push(format!("{body}: {old} -> {}", new.unwrap_or("none")));
             }
         }
         assert_eq!(
             changed,
             vec![
-                "sh:datatype xsd:positiveInteger: NumberFieldEditor -> TextFieldEditor",
-                "sh:datatype xsd:nonPositiveInteger: NumberFieldEditor -> TextFieldEditor",
-                "sh:datatype xsd:anyURI: IRIEditor -> TextFieldEditor",
+                "sh:datatype xsd:positiveInteger: NumberFieldEditor -> none",
+                "sh:datatype xsd:nonPositiveInteger: NumberFieldEditor -> none",
+                "sh:datatype xsd:anyURI: IRIEditor -> none",
+                "sh:datatype xsd:gYear: TextFieldEditor -> none",
                 "sh:class :C: AutoCompleteEditor -> InstancesSelectEditor",
+                "sh:nodeKind sh:BlankNode: TextFieldEditor -> none",
+                "sh:node :Other: DetailsEditor -> none",
                 "sh:datatype xsd:string ; sh:singleLine false: TextFieldEditor -> TextAreaEditor",
+                "sh:or ( [ sh:datatype xsd:date ] [ sh:datatype xsd:dateTime ] ): DatePickerEditor -> none",
+                "sh:minCount 1: TextFieldEditor -> none",
             ]
         );
     }

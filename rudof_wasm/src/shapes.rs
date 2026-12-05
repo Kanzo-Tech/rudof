@@ -10,8 +10,6 @@ use rudof_lib::form::{
 };
 use std::collections::HashMap;
 
-use rudof_lib::form::shui::editors;
-
 use crate::dto::*;
 use crate::index::SubjectIndex;
 use crate::object_to_value;
@@ -79,9 +77,8 @@ fn node_shape_to_ir(
         .into_iter()
         .map(|c| ConditionalIR {
             condition_id: object_str(c.cond),
-            then_id: c.then.map(object_str),
-            then: resolve_then_else(c.then, schema, graph, scoring),
-            els: resolve_then_else(c.els, schema, graph, scoring),
+            then_id: object_str(c.then),
+            then: resolve_then(c.then, schema, graph, scoring),
         })
         .collect();
 
@@ -90,17 +87,7 @@ fn node_shape_to_ir(
     // A node shape may be a combination of shapes as readily as a property shape
     // may. Reading them here is what lets a consumer see through a `sh:node` that
     // points at a shape whose whole content is an `sh:or`.
-    //
-    // An `sh:or` that states a conditional is left out: it is already reported in
-    // `conditionals`, and a consumer reading it again as a disjunction would offer
-    // "not the condition" as a kind of value to choose.
-    let plain: Vec<ASTComponent> = ns
-        .components()
-        .iter()
-        .filter(|c| !matches!(c, ASTComponent::Or(refs) if implication(refs, schema).is_some()))
-        .cloned()
-        .collect();
-    let logical = shape_core(&plain, schema, graph, scoring, 0).logical;
+    let logical = shape_core(ns.components(), schema, graph, scoring, 0).logical;
 
     NodeShapeIR {
         id: object_str(id),
@@ -144,46 +131,31 @@ fn closed_info(components: &[ASTComponent]) -> (Option<bool>, Vec<String>) {
     (None, Vec::new())
 }
 
-/// A conditional requirement declared on a node shape: when the focus node
-/// conforms to `cond`, the property shapes of `then` apply; otherwise those of
-/// `els`.
+/// A conditional requirement a node shape is subject to: when the focus node
+/// conforms to `cond`, the property shapes of `then` apply to it.
 pub(crate) struct Conditional<'a> {
     pub cond: &'a Object,
-    pub then: Option<&'a Object>,
-    pub els: Option<&'a Object>,
+    pub then: &'a Object,
 }
 
-/// Every conditional a node shape declares — the one place that decides what
+/// Every conditional a node shape is subject to — the one place that decides what
 /// counts as one, so the shapes projection and the value projection cannot
 /// disagree about it.
 ///
-/// Three spellings are read. SHACL Core has no conditional component; what it has
-/// is `sh:or` and `sh:not` (§4.6.3, §4.6.1), and "if C then T" is written with them
-/// as the material implication `sh:or ( [ sh:not C ] T )`. That is the SHACL 1.0
-/// form. SHACL 1.2 Core adds `sh:targetWhere` (§3.1.3.6), the second standard one:
-/// a shape T with `sh:targetWhere C` requires whatever conforms to C to conform to
-/// T. `sh:if` / `sh:then` / `sh:else` is this engine's own component. All three
-/// arrive here as the same record.
+/// Only `sh:targetWhere` (SHACL 1.2 Core, §3.1.3.6) is read: a shape T with
+/// `sh:targetWhere C` applies to exactly the nodes that conform to C, so whether
+/// its fields belong in a form is a question of targets, which the standard
+/// answers. Other ways of writing "if C then T", such as
+/// `sh:or ( [ sh:not C ] T )`, stay what they are: constraints, validated and not
+/// interpreted.
 ///
 /// A where target is global, it does not hang off a shape: the conditionals it
 /// contributes belong to every node shape of the schema, because the form of any
 /// focus node is subject to it, and it simply never holds for a focus that cannot
 /// conform to C. They are not attached to T, which is the consequent itself, nor
-/// to C, and one already stated by the shape's own implication is not repeated.
+/// to C.
 pub(crate) fn conditionals_of<'a>(ns: &'a ASTNodeShape, schema: &'a ASTSchema) -> Vec<Conditional<'a>> {
-    let mut out: Vec<Conditional<'a>> = ns
-        .components()
-        .iter()
-        .filter_map(|c| match c {
-            ASTComponent::If { cond, then_, else_ } => Some(Conditional {
-                cond,
-                then: then_.as_ref(),
-                els: else_.as_ref(),
-            }),
-            ASTComponent::Or(refs) => implication(refs, schema),
-            _ => None,
-        })
-        .collect();
+    let mut out: Vec<Conditional<'a>> = Vec::new();
     for (id, shape) in schema.iter() {
         let ASTShape::NodeShape(target) = shape else { continue };
         if id == ns.id() || branch_property_shapes(Some(id), schema).is_empty() {
@@ -193,51 +165,13 @@ pub(crate) fn conditionals_of<'a>(ns: &'a ASTNodeShape, schema: &'a ASTSchema) -
             Target::Where(cond) => Some(cond),
             _ => None,
         }) {
-            let repeated = out.iter().any(|c| c.cond == cond && c.then == Some(id));
+            let repeated = out.iter().any(|c| c.cond == cond && c.then == id);
             if cond != ns.id() && !repeated {
-                out.push(Conditional {
-                    cond,
-                    then: Some(id),
-                    els: None,
-                });
+                out.push(Conditional { cond, then: id });
             }
         }
     }
     out
-}
-
-/// Read `sh:or ( [ sh:not C ] T )`, in either order, as "if C then T".
-///
-/// Deliberately narrow, because every other `sh:or` is a disjunction and must stay
-/// one: exactly two branches, exactly one of them a negation and nothing else, and
-/// the other one a shape that contributes property shapes — the fields the
-/// condition brings in. A disjunction of value kinds has no such branch.
-fn implication<'a>(refs: &'a [Object], schema: &'a ASTSchema) -> Option<Conditional<'a>> {
-    let [a, b] = refs else { return None };
-    let (cond, then) = match (negated(a, schema), negated(b, schema)) {
-        (Some(cond), None) => (cond, b),
-        (None, Some(cond)) => (cond, a),
-        _ => return None,
-    };
-    if branch_property_shapes(Some(then), schema).is_empty() {
-        return None;
-    }
-    Some(Conditional {
-        cond,
-        then: Some(then),
-        els: None,
-    })
-}
-
-/// The shape `o` negates, when negating it is all `o` does.
-fn negated<'a>(o: &Object, schema: &'a ASTSchema) -> Option<&'a Object> {
-    match schema.get_shape(o)? {
-        ASTShape::NodeShape(ns) if ns.property_shapes().is_empty() => match ns.components().as_slice() {
-            [ASTComponent::Not(c)] => Some(c),
-            _ => None,
-        },
-        _ => None,
-    }
 }
 
 /// The property shapes a conditional branch contributes: a node shape contributes
@@ -259,13 +193,8 @@ pub(crate) fn branch_property_shapes<'a>(obj: Option<&Object>, schema: &'a ASTSc
     }
 }
 
-fn resolve_then_else(
-    obj: Option<&Object>,
-    schema: &ASTSchema,
-    graph: &SubjectIndex,
-    scoring: &Scoring,
-) -> Vec<PropertyShapeIR> {
-    branch_property_shapes(obj, schema)
+fn resolve_then(obj: &Object, schema: &ASTSchema, graph: &SubjectIndex, scoring: &Scoring) -> Vec<PropertyShapeIR> {
+    branch_property_shapes(Some(obj), schema)
         .into_iter()
         .map(|ps| property_to_ir(ps, schema, graph, scoring))
         .collect()
@@ -387,7 +316,7 @@ fn property_to_ir_at(
     // parser doesn't surface it — read it from the shapes graph like the others.
     value.default_value = default_value(graph, ps.id());
 
-    let mut presentation = presentation(graph, scoring, ps.id(), ps.components());
+    let mut presentation = presentation(graph, scoring, ps.id());
     if let SHACLPath::Predicate { pred } = ps.path() {
         presentation.path_labels = graph.labels().of(pred.as_str());
     }
@@ -469,7 +398,7 @@ fn branch_to_ir(o: &Object, schema: &ASTSchema, graph: &SubjectIndex, scoring: &
                 cardinality,
                 node,
             } = shape_core(ns.components(), schema, graph, scoring, next);
-            let presentation = presentation(graph, scoring, o, ns.components());
+            let presentation = presentation(graph, scoring, o);
             Some(ShapeIR {
                 id: object_str(o),
                 path: None,
@@ -504,15 +433,9 @@ fn object_to_subject(o: &Object) -> Option<NamedOrBlankNode> {
 /// The editor is the best result of the SHACL UI score function for the shape node
 /// (see [`crate::scoring`]); `shui:editor` is not read here, since a declared
 /// editor takes part in the scoring like every other candidate. When the score
-/// function returns nothing, the two rules of our own apply, in order: the editor
-/// of the first `sh:or` / `sh:xone` branch, then [`fallback_editor`]. Neither is
-/// SHACL UI, and `editor_source` says which one produced the editor.
-fn presentation(
-    graph: &SubjectIndex,
-    scoring: &Scoring,
-    node: &Object,
-    components: &[ASTComponent],
-) -> PresentationHints {
+/// function returns nothing, no editor is chosen: SHACL UI leaves that case to the
+/// application, which the consumer reports it to.
+fn presentation(graph: &SubjectIndex, scoring: &Scoring, node: &Object) -> PresentationHints {
     let mut p = PresentationHints::default();
     let Some(subj) = object_to_subject(node) else { return p };
 
@@ -543,46 +466,14 @@ fn presentation(
     let (editor, source) = match p.editors.first() {
         Some(best) if declared.contains(&best.editor) => (best.editor.clone(), EditorSource::Declared),
         Some(best) => (best.editor.clone(), EditorSource::Scored),
-        None => match first_branch(components).and_then(|b| scoring.editors(b).into_iter().next()) {
-            Some(best) => (best.editor, EditorSource::Branch),
-            None => (fallback_editor(components).to_string(), EditorSource::Fallback),
-        },
+        // Nothing scored. SHACL UI "deliberately does not define a fallback
+        // widget" and requires the renderer to report this to the application,
+        // so the engine chooses nothing: no editor, no source.
+        None => return p,
     };
     p.editor = Some(editor);
     p.editor_source = Some(source);
     p
-}
-
-/// The first `sh:or` branch, else the first `sh:xone` branch: a shape that states
-/// its type only through them has nothing for the score function to look at. This
-/// is not in SHACL UI, whose score function looks at the shape node alone.
-fn first_branch(components: &[ASTComponent]) -> Option<&Object> {
-    [true, false].into_iter().find_map(|or| {
-        components.iter().find_map(|c| match c {
-            ASTComponent::Or(refs) if or => refs.first(),
-            ASTComponent::Xone(refs) if !or => refs.first(),
-            _ => None,
-        })
-    })
-}
-
-/// The editor of a shape for which SHACL UI's score function returned nothing:
-/// a nested form (`shui:DetailsEditor`) if the shape has `sh:node`, a text field
-/// (`shui:TextFieldEditor`) otherwise.
-///
-/// THIS IS NOT PART OF SHACL UI. The Editor's Draft defines the score function's
-/// result as possibly empty — "The sequence is empty if no widget matches and is
-/// accepted." — and says no more about it. Its default rows need a value to look
-/// at ("the value is a blank node"), so for a shape alone they leave a property
-/// with only `sh:node`, or with no type fact at all, without an editor, and a form
-/// has to show something. The rule is ours, minimal, and reported as
-/// `editorSource: "fallback"` so that nobody takes it for the specification's.
-fn fallback_editor(components: &[ASTComponent]) -> &'static str {
-    if components.iter().any(|c| matches!(c, ASTComponent::Node(_))) {
-        editors::DETAILS
-    } else {
-        editors::TEXT_FIELD
-    }
 }
 
 fn read_groups(graph: &OxigraphInMemory) -> Vec<PropertyGroupIR> {
@@ -877,69 +768,21 @@ mod tests {
         c.then.iter().map(|p| p.path_key.as_str()).collect()
     }
 
-    /// SHACL Core has no conditional component; `sh:or ( [ sh:not C ] T )` is how
-    /// one is written. It reaches the payload as a conditional, whichever branch
-    /// comes first, and no longer as a disjunction — a consumer that read it as one
-    /// would offer "not restricted" as a kind of value.
+    /// `sh:or ( [ sh:not C ] T )` is a constraint like any other `sh:or`: it is
+    /// validated, and not read as a conditional, in either order and with named or
+    /// anonymous branches. Only `sh:targetWhere` makes a shape apply conditionally.
     #[wasm_bindgen_test]
-    fn an_implication_is_a_conditional_in_either_order() {
+    fn an_implication_written_with_sh_or_stays_a_disjunction() {
         for or in [
             "sh:or ( [ sh:not :Restricted ] :Justified )",
             "sh:or ( :Justified [ sh:not :Restricted ] )",
+            "sh:or ( [ sh:not [ sh:property [ sh:path :access ; sh:hasValue :RESTRICTED ] ] ] [ sh:property [ sh:path :justification ; sh:minCount 1 ] ] )",
         ] {
             let m = model(&restricted(or));
             let ns = shape(&m, "http://example.org/S");
-            assert_eq!(ns.conditionals.len(), 1, "{or}: not read as a conditional");
-            let c = &ns.conditionals[0];
-            assert_eq!(c.condition_id, "http://example.org/Restricted");
-            assert_eq!(c.then_id.as_deref(), Some("http://example.org/Justified"));
-            assert_eq!(then_paths(c), vec![JUSTIFICATION]);
-            assert!(c.els.is_empty());
-            assert!(ns.logical.or.is_none(), "{or}: also projected as a disjunction");
+            assert!(ns.conditionals.is_empty(), "{or}: read as a conditional");
+            assert_eq!(ns.logical.or.as_ref().map(Vec::len), Some(2), "{or}: the disjunction was lost");
         }
-    }
-
-    /// The branches need no names: the ids handed out for anonymous shapes are the
-    /// ones `projectForm` and `validateFocus` accept.
-    #[wasm_bindgen_test]
-    fn an_implication_between_anonymous_shapes_is_a_conditional() {
-        let m = model(&format!(
-            r#"{COND_PREFIXES}
-:S a sh:NodeShape ;
-  sh:targetClass :Dataset ;
-  sh:or (
-    [ sh:not [ sh:property [ sh:path :access ; sh:hasValue :RESTRICTED ] ] ]
-    [ sh:property [ sh:path :justification ; sh:minCount 1 ] ]
-  ) .
-"#
-        ));
-        let ns = shape(&m, "http://example.org/S");
-        assert_eq!(ns.conditionals.len(), 1);
-        let c = &ns.conditionals[0];
-        assert!(c.condition_id.starts_with("_:"), "condition id: {}", c.condition_id);
-        assert!(c.then_id.as_deref().is_some_and(|id| id.starts_with("_:")));
-        assert_eq!(then_paths(c), vec![JUSTIFICATION]);
-    }
-
-    /// Each `sh:or` on a shape is its own requirement, so two implications are two
-    /// conditionals.
-    #[wasm_bindgen_test]
-    fn two_implications_on_one_shape_are_two_conditionals() {
-        let m = model(&format!(
-            r#"{}
-:S sh:or ( [ sh:not :Open ] :Licensed ) .
-:Open a sh:NodeShape ; sh:property [ sh:path :access ; sh:hasValue :PUBLIC ] .
-:Licensed a sh:NodeShape ; sh:property [ sh:path :licence ; sh:minCount 1 ] .
-"#,
-            restricted("sh:or ( [ sh:not :Restricted ] :Justified )")
-        ));
-        let ns = shape(&m, "http://example.org/S");
-        let mut conditions: Vec<&str> = ns.conditionals.iter().map(|c| c.condition_id.as_str()).collect();
-        conditions.sort();
-        assert_eq!(
-            conditions,
-            vec!["http://example.org/Open", "http://example.org/Restricted"]
-        );
     }
 
     /// A disjunction of value kinds is not a conditional and stays what it was —
@@ -955,24 +798,6 @@ mod tests {
         let ns = shape(&m, "http://example.org/DateOrDateTime");
         assert!(ns.conditionals.is_empty());
         assert_eq!(ns.logical.or.as_ref().map(Vec::len), Some(3));
-    }
-
-    /// What is not exactly an implication is left alone: a negating branch that
-    /// also constrains, two negations, a third branch, or a consequent that brings
-    /// in no property shape.
-    #[wasm_bindgen_test]
-    fn what_is_not_exactly_an_implication_stays_a_disjunction() {
-        for or in [
-            "sh:or ( [ sh:not :Restricted ; sh:nodeKind sh:IRI ] :Justified )",
-            "sh:or ( [ sh:not :Restricted ] [ sh:not :Justified ] )",
-            "sh:or ( [ sh:not :Restricted ] :Justified [ sh:nodeKind sh:IRI ] )",
-            "sh:or ( [ sh:not :Restricted ] [ sh:nodeKind sh:IRI ] )",
-        ] {
-            let m = model(&restricted(or));
-            let ns = shape(&m, "http://example.org/S");
-            assert!(ns.conditionals.is_empty(), "{or}: read as a conditional");
-            assert!(ns.logical.or.is_some(), "{or}: the disjunction was lost");
-        }
     }
 
     fn session(shapes: &str, data: &str) -> FormEngine {
@@ -992,90 +817,6 @@ mod tests {
             &TermValue::named("http://example.org/d"),
             "http://example.org/S",
         )
-    }
-
-    /// Whether the condition holds is the validator's call, reported per focus —
-    /// and the consequent's values are projected either way, so they are there the
-    /// moment it starts to hold.
-    #[wasm_bindgen_test]
-    fn the_condition_is_satisfied_exactly_when_the_focus_conforms_to_it() {
-        let shapes = restricted("sh:or ( [ sh:not :Restricted ] :Justified )");
-
-        let open = project(&session(&shapes, &dataset("; :access :PUBLIC")));
-        assert!(open.satisfied.is_empty());
-        assert!(open.properties.iter().any(|p| p.path_key == JUSTIFICATION));
-
-        let restricted = project(&session(
-            &shapes,
-            &dataset("; :access :RESTRICTED ; :justification \"because\""),
-        ));
-        assert_eq!(restricted.satisfied, vec!["http://example.org/Restricted".to_string()]);
-        let justification = restricted
-            .properties
-            .iter()
-            .find(|p| p.path_key == JUSTIFICATION)
-            .expect("the consequent's path is projected");
-        assert_eq!(justification.values.len(), 1);
-    }
-
-    /// Validating the focus against the consequent alone names the path at fault
-    /// and carries the author's messages, language tags included. Validating the
-    /// disjunction says only that the node failed.
-    #[wasm_bindgen_test]
-    fn the_consequent_can_be_validated_on_its_own() {
-        let shapes = restricted("sh:or ( [ sh:not :Restricted ] :Justified )");
-        let engine = session(&shapes, &dataset("; :access :RESTRICTED"));
-        let focus = Object::iri(rudof_lib::form::IriS::new_unchecked("http://example.org/d"));
-
-        let whole = engine
-            .validate_focus("http://example.org/S", &focus)
-            .expect("validates");
-        assert_eq!(whole.results.len(), 1);
-        assert!(whole.results[0].path().is_none());
-
-        let m = model(&shapes);
-        let then_id = shape(&m, "http://example.org/S").conditionals[0]
-            .then_id
-            .clone()
-            .expect("a then id");
-        let report = crate::validate::report_from_outcome(&engine.validate_focus(&then_id, &focus).expect("validates"));
-        assert_eq!(report.results.len(), 1);
-        let result = &report.results[0];
-        assert_eq!(result.path_key.as_deref(), Some(JUSTIFICATION));
-        let mut languages: Vec<&str> = result.result_message.iter().map(|m| m.language.as_str()).collect();
-        languages.retain(|l| !l.is_empty());
-        languages.sort();
-        assert_eq!(languages, vec!["ca", "es"]);
-    }
-
-    /// The same, when the consequent has no name: the `_:` id the projection hands
-    /// out is one the validator resolves.
-    #[wasm_bindgen_test]
-    fn an_anonymous_consequent_can_be_validated_by_its_id() {
-        let shapes = format!(
-            r#"{COND_PREFIXES}
-:S a sh:NodeShape ;
-  sh:targetClass :Dataset ;
-  sh:or (
-    [ sh:not [ sh:property [ sh:path :access ; sh:hasValue :RESTRICTED ] ] ]
-    [ sh:property [ sh:path :justification ; sh:minCount 1 ] ]
-  ) .
-"#
-        );
-        let engine = session(&shapes, &dataset("; :access :RESTRICTED"));
-        let ast = engine.shapes().ast();
-        let graph = engine.shapes().graph();
-        let m = schema_to_json(ast, graph);
-        let c = &shape(&m, "http://example.org/S").conditionals[0];
-
-        assert_eq!(project(&engine).satisfied, vec![c.condition_id.clone()]);
-
-        let focus = Object::iri(rudof_lib::form::IriS::new_unchecked("http://example.org/d"));
-        let outcome = engine
-            .validate_focus(c.then_id.as_deref().expect("a then id"), &focus)
-            .expect("an anonymous shape id resolves");
-        assert_eq!(outcome.results.len(), 1);
-        assert!(outcome.results[0].path().is_some());
     }
 
     // ---- sh:targetWhere -------------------------------------------------------
@@ -1104,7 +845,7 @@ mod tests {
     }
 
     /// `sh:targetWhere C` on T is the conditional "when C, T", available to every
-    /// node shape but T and C themselves; it is not a disjunction.
+    /// node shape but T and C themselves.
     #[wasm_bindgen_test]
     fn a_where_target_is_a_conditional_of_every_other_node_shape() {
         let m = model(&restricted_where());
@@ -1112,9 +853,8 @@ mod tests {
         assert_eq!(ns.conditionals.len(), 1);
         let c = &ns.conditionals[0];
         assert_eq!(c.condition_id, "http://example.org/Restricted");
-        assert_eq!(c.then_id.as_deref(), Some("http://example.org/Justified"));
+        assert_eq!(c.then_id, "http://example.org/Justified");
         assert_eq!(then_paths(c), vec![JUSTIFICATION]);
-        assert!(c.els.is_empty());
         assert!(shape(&m, "http://example.org/Justified").conditionals.is_empty());
         assert!(shape(&m, "http://example.org/Restricted").conditionals.is_empty());
     }
@@ -1135,7 +875,7 @@ mod tests {
         assert_eq!(then_paths(c), vec![JUSTIFICATION]);
     }
 
-    /// The requirement stated both ways is one conditional, not two.
+    /// The requirement stated both ways is one conditional: the where target's.
     #[wasm_bindgen_test]
     fn the_same_requirement_stated_both_ways_is_one_conditional() {
         let shapes = format!(
@@ -1146,9 +886,12 @@ mod tests {
         assert_eq!(shape(&m, "http://example.org/S").conditionals.len(), 1);
     }
 
-    /// Projection and validation by id behave as for the implication.
+    /// Whether the condition holds is the validator's call, reported per focus, and
+    /// the consequent's values are projected either way. Validating the focus
+    /// against the consequent alone names the path at fault and carries the
+    /// author's messages, language tags included.
     #[wasm_bindgen_test]
-    fn a_where_conditional_is_satisfied_and_validated_like_an_implication() {
+    fn a_where_conditional_is_satisfied_and_validated_on_its_own() {
         let shapes = restricted_where();
 
         let open = project(&session(&shapes, &dataset("; :access :PUBLIC")));
@@ -1168,7 +911,12 @@ mod tests {
                 .expect("validates"),
         );
         assert_eq!(report.results.len(), 1);
-        assert_eq!(report.results[0].path_key.as_deref(), Some(JUSTIFICATION));
+        let result = &report.results[0];
+        assert_eq!(result.path_key.as_deref(), Some(JUSTIFICATION));
+        let mut languages: Vec<&str> = result.result_message.iter().map(|m| m.language.as_str()).collect();
+        languages.retain(|l| !l.is_empty());
+        languages.sort();
+        assert_eq!(languages, vec!["ca", "es"]);
     }
 
     /// A form for a class whose nodes can never conform to the where shape still

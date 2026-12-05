@@ -108,23 +108,21 @@ pub struct ValueConstraints {
     pub language_in: Option<Vec<String>>,
 }
 
-/// A conditional requirement on a node shape: `sh:or ( [ sh:not C ] T )` in SHACL
-/// Core, or this engine's own `sh:if` / `sh:then` / `sh:else`. The `then`/`else`
-/// property shapes are the fields shown when the condition (does not) hold.
+/// A conditional requirement a node shape is subject to, stated in SHACL 1.2 Core
+/// with `sh:targetWhere`: the shape `then_id` applies to the focus node exactly
+/// when it conforms to the condition shape, and `then` holds that shape's property
+/// shapes, the fields it brings to the form.
 #[derive(Tsify, Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ConditionalIR {
     /// stable id of the condition shape (IRI, or "_:b" for a blank node).
     pub condition_id: String,
-    /// id of the shape the `then` property shapes come from, so a consumer can
-    /// validate a focus against that branch alone and get results that name the
-    /// path at fault. A failed disjunction reports only that the node failed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub then_id: Option<String>,
+    /// id of the shape that `sh:targetWhere` makes apply, so a consumer can
+    /// validate a focus against it alone and get results that name the path at
+    /// fault.
+    pub then_id: String,
     #[serde(default)]
     pub then: Vec<PropertyShapeIR>,
-    #[serde(default, rename = "else")]
-    pub els: Vec<PropertyShapeIR>,
 }
 
 /// `sh:and` / `sh:or` / `sh:xone` / `sh:not`.
@@ -164,8 +162,7 @@ pub struct PresentationHints {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editor_source: Option<EditorSource>,
     /// Every editor the SHACL UI score function returned for this shape node, best
-    /// first. Empty when `editor_source` is `branch` or `fallback`: those editors
-    /// were not scored.
+    /// first. Empty when nothing scored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub editors: Vec<EditorScore>,
     /// The `rdfs:label`s the shapes graph holds for the predicate, when the path is
@@ -178,8 +175,8 @@ pub struct PresentationHints {
     pub single_line: Option<bool>,
 }
 
-/// Where a shape's editor comes from. `declared` and `scored` are SHACL UI's;
-/// `branch` and `fallback` are not.
+/// Where a shape's editor comes from. Both are SHACL UI's; when neither applies
+/// there is no editor.
 #[derive(Tsify, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum EditorSource {
@@ -187,12 +184,6 @@ pub enum EditorSource {
     Declared,
     /// The best result of the score function over the specification's scoring data.
     Scored,
-    /// The score function returned nothing for the shape; the editor is the best
-    /// for its first `sh:or` / `sh:xone` branch. Not in SHACL UI.
-    Branch,
-    /// Nothing scored, here or in a branch: the rule of `shapes::fallback_editor`.
-    /// Not in SHACL UI.
-    Fallback,
 }
 
 /// One result of the SHACL UI score function: an editor and the score of the

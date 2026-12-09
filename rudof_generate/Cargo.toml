@@ -32,7 +32,7 @@ serde_json.workspace = true
 shacl.workspace = true
 shex_ast.workspace = true 
 rudof_rdf = { workspace = true, features = ["turtle", "ntriples"] }
-tokio.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "fs", "macros"] }
 thiserror.workspace = true
 
 # Async and parallelism

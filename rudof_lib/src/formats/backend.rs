@@ -12,9 +12,6 @@ pub enum BackendSpec {
     Memory,
     /// Send queries to a remote SPARQL endpoint (URL or a config-registered name).
     Endpoint(String),
-    /// Launch a local QLever Docker container and index the input on disk.
-    /// Requires the `qlever` feature on the workspace.
-    Qlever,
 }
 
 impl Display for BackendSpec {
@@ -22,17 +19,11 @@ impl Display for BackendSpec {
         match self {
             BackendSpec::Memory => write!(f, "memory"),
             BackendSpec::Endpoint(s) => write!(f, "endpoint={s}"),
-            BackendSpec::Qlever => write!(f, "qlever"),
         }
     }
 }
 
 impl BackendSpec {
-    /// `true` when the QLever backend was requested.
-    pub fn is_qlever(&self) -> bool {
-        matches!(self, BackendSpec::Qlever)
-    }
-
     /// `Some(url_or_name)` when an endpoint was requested.
     pub fn endpoint(&self) -> Option<&str> {
         match self {

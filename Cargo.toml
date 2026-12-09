@@ -6,18 +6,13 @@ members = [
     "mie",
     "pgschema",
     "prefixmap",
-    "python",
     "rbe",
     "rbe_testsuite",
     "rdf_config",
     "rml",
     "rudof_rdf",
-    "rudof_rdf_qlever",
     "rudof_rdf_viz",
-    "rudof_cli",
-    "rudof_emacs",
     "rudof_lib",
-    "rudof_mcp",
     "rudof_generate",
     "rudof_wasm",
     "shacl",
@@ -29,7 +24,6 @@ members = [
     "sparql_service",
 ]
 
-default-members = ["rudof_cli"]
 
 [workspace.package]
 version = "0.3.4"
@@ -307,7 +301,6 @@ petgraph = { version = "0.8" }
 prefixmap = { version = "0.3.4", path = "./prefixmap" }
 pretty = { version = "0.12" }
 proptest = { version = "1.11.0", default-features = false, features = ["std", "bit-set"] }
-pyrudof = { version = "0.3.4", path = "./python" }
 rand = "0.8"
 rayon = "1.7"
 rbe = { version = "0.3.4", path = "./rbe" }
@@ -326,15 +319,12 @@ rmcp = { version = "=1.3.0", features = [
     "transport-streamable-http-server",
 ] }
 rmcp-macros = "1.3.0"
-rudof_cli = { version = "0.3.4", path = "./rudof_cli" }
 rudof_iri = { version = "0.3.4", path = "./rudof_iri" }
 rml = { version = "0.3.4", path = "./rml" }
 rudof_rdf = { version = "0.3.4", path = "./rudof_rdf", default-features = false }
-rudof_rdf_qlever = { version = "0.3.4", path = "./rudof_rdf_qlever" }
 rudof_rdf_viz = { version = "0.3.4", path = "./rudof_rdf_viz" }
 rudof_generate = { version = "0.3.4", path = "./rudof_generate" }
 rudof_lib = { version = "0.3.4", path = "./rudof_lib" }
-rudof_mcp = { version = "0.3.4", path = "./rudof_mcp" }
 rustemo = "0.9.1"
 rust_decimal = "1.38"
 rust_decimal_macros = "1.38"

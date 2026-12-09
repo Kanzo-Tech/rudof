@@ -32,6 +32,7 @@ This ChangeLog follows the Keep a ChangeLog guidelines](https://keepachangelog.c
 - The synthetic base of RDF parsed from a string, `STRING_BASE` (`string://`), is `rudof_rdf::STRING_BASE`, beside the parser, where it was `rudof_lib::base::STRING_BASE` (re-exported from `rudof_lib::form`), so a host that reads shapes with `rudof_rdf` and `shacl` alone resolves them as the CLI and wasm do
 - `shacl::ir::IRError` is public, the error `IRSchema::from_str` and `from_reader` return, so a caller can tell a syntax error (`IRError::OxigraphInMemoryError` holding `OxigraphInMemoryError::Syntax`) from a shapes graph SHACL refuses
 ### Removed
+- Crates this fork does not build on: `rudof_cli`, `rudof_mcp`, `rudof_emacs`, `pyrudof` (`python/`) and `rudof_rdf_qlever`, with the workflows, Dockerfiles and Nix flake that built them, and the orphan `shapemap_oxgraph` (in no workspace). `rudof_lib::BackendSpec::Qlever` goes with `rudof_rdf_qlever`: it only returned an error
 - `OxigraphInMemoryError::{TurtleParseError, ErrorReadingTurtle, TurtleError, NTriplesError, NQuadsError, JsonLDError, RDFXMLError}`: a syntax error in any format is `OxigraphInMemoryError::Syntax`; an IRI the lenient Turtle parser let through is `IriParseError`
 - The native and SPARQL SHACL engines, and with them `ShaclValidationMode` (rudof_lib, CLI `--mode` / `--shacl-mode`, MCP `mode`, Python `ShaclValidationMode`): there is one validator
 - `shacl::subset`

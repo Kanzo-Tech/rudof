@@ -112,17 +112,6 @@ impl<'a> LoadDataBuilder<'a> {
                 self.merge,
                 self.prefixes,
             ),
-            BackendSpec::Qlever => self.execute_qlever(),
         }
-    }
-
-    fn execute_qlever(self) -> Result<()> {
-        Err(Box::new(crate::errors::DataError::DataSourceSpec {
-            message: "--backend qlever is no longer wired through rudof_lib. The QLever backend now \
-                      lives in the standalone `rudof_rdf_qlever` crate; use `QleverGraphContainer` \
-                      from that crate directly."
-                .to_string(),
-        })
-        .into())
     }
 }

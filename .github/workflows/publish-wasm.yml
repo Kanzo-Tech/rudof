@@ -89,6 +89,17 @@ jobs:
 
       # No NODE_AUTH_TOKEN: auth + provenance come from the OIDC id-token above,
       # via the Trusted Publisher configured for this package on npmjs.com.
+      # npm refuses to move `latest` backwards, so a patch on an older line (0.3.x
+      # after 0.4.x) is published under its own dist-tag, `v<major>.<minor>`.
       - name: Publish to npm
-        run: npm publish --access public
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          latest=$(npm view @kanzo-tech/rudof-wasm dist-tags.latest 2>/dev/null || echo 0.0.0)
+          if [ "$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -1)" = "$VERSION" ]; then
+            npm publish --access public
+          else
+            npm publish --access public --tag "v$(echo "$VERSION" | cut -d. -f1,2)"
+          fi
         working-directory: rudof_wasm/pkg

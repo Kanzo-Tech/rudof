@@ -37,15 +37,12 @@ pub fn project_form(engine: &FormEngine, ast: &ASTSchema, focus: &TermValue, sha
             }
         }
 
-        // Conditionals: project every branch's property paths too (so the value
+        // Conditionals: project the consequent's property paths too (so the value
         // is ready when the branch activates), and record satisfied conditions.
         // TODO(perf): compile IR once per project_form (conforms_focus recompiles
         // the IR on each call; a form may hold several conditions).
         for c in conditionals_of(node, ast) {
-            for ps in branch_property_shapes(c.then, ast)
-                .into_iter()
-                .chain(branch_property_shapes(c.els, ast))
-            {
+            for ps in branch_property_shapes(Some(c.then), ast) {
                 project_property(engine, &focus_term, ps, &labels, &mut properties, &mut seen_keys);
             }
             if let Ok(focus_obj) = Object::try_from(focus_term.clone()) {
